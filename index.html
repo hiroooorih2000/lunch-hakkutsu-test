@@ -20,6 +20,14 @@ main{max-width:760px;margin:0 auto;padding:16px 14px 42px}.tabs{display:flex;gap
 h2{font-size:17px;margin:0 0 12px}h3{font-size:15px;margin:0 0 8px}
 label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:10px 0 5px}
 input,select,textarea{width:100%;padding:12px;border:1px solid #cbd7cf;border-radius:10px;background:white;color:var(--ink);font:inherit;font-size:16px}
+.suggest-wrap{position:relative}
+.suggestions{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:240px;overflow-y:auto;background:#fff;border:1px solid #b9c9be;border-radius:10px;box-shadow:0 8px 22px #183b2b20;padding:4px}
+.suggestions[hidden]{display:none}
+.suggestion-item{display:block;width:100%;padding:11px 12px;border:0;border-bottom:1px solid #edf1ed;background:#fff;color:var(--ink);text-align:left;font:inherit;font-size:15px;border-radius:6px}
+.suggestion-item:last-child{border-bottom:0}
+.suggestion-item:active{background:var(--pale)}
+.suggestion-empty{padding:10px 12px;color:var(--muted);font-size:13px}
+.suggestion-note{margin:5px 2px 0;color:var(--muted);font-size:11px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ratings{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
 .rating{border:1px solid var(--line);border-radius:12px;padding:11px 5px;background:white;text-align:center;color:var(--ink);font-weight:700}.rating small{display:block;color:var(--muted);font-size:11px;font-weight:500}.rating.selected{border:2px solid var(--green);background:var(--pale);padding:10px 4px}
 button.primary{width:100%;border:0;border-radius:12px;padding:13px;background:var(--green);color:white;font-size:15px;font-weight:700;margin-top:14px}
@@ -72,11 +80,15 @@ details summary{font-weight:700;cursor:pointer;font-size:13px}footer{font-size:1
 <option>定食</option><option>ラーメン</option><option>そば・うどん</option><option>寿司・海鮮</option><option>洋食</option><option>中華</option><option>カレー</option><option>焼肉</option><option>丼もの</option><option>麺類（その他）</option><option>カフェ・喫茶</option><option>その他</option>
 </select>
 <label for="shop">店名</label>
-<input id="shop" list="shoplist" placeholder="店名を入力（過去の店名も候補に表示）" autocomplete="off">
-<datalist id="shoplist"></datalist>
+<div class="suggest-wrap">
+<input id="shop" placeholder="店名を入力（過去の店名から選択できます）" autocomplete="off" autocapitalize="off">
+<div id="shopSuggestions" class="suggestions" role="listbox" aria-label="過去の店舗候補" hidden></div>
+</div>
 <label for="dish">料理名・メニュー名（任意）</label>
-<input id="dish" list="dishlist" placeholder="例：醤油ラーメン、日替わり定食" autocomplete="off">
-<datalist id="dishlist"></datalist>
+<div class="suggest-wrap">
+<input id="dish" placeholder="店名を選ぶと、その店の過去メニューを表示" autocomplete="off" autocapitalize="off">
+<div id="dishSuggestions" class="suggestions" role="listbox" aria-label="過去の料理候補" hidden></div>
+</div>
 <label for="price">料理の値段（任意）</label>
 <div class="price-input"><input id="price" type="number" min="0" max="999999" step="1" inputmode="numeric" placeholder="例：980"><span class="yen">円</span></div>
 <label>料理の写真（任意・1枚）</label>
@@ -171,9 +183,27 @@ async function uploadPhoto(file){const blob=await imageToBlob(file);const path=`
 function clearForm(){currentEditId=null;removeCurrentPhoto=false;selectedPhotoFile=null;$('date').value=localDate(new Date());$('prefecture').value='';$('area').innerHTML='<option value="">先に都道府県を選択</option>';$('area').disabled=true;$('areaStatus').textContent='都道府県を選択すると、市区町村の候補が表示されます。';$('genre').value='';$('shop').value='';$('dish').value='';refreshCandidateLists();$('price').value='';$('memo').value='';$('photoCamera').value='';$('photoLibrary').value='';$('photoPreview').src='';$('photoPreview').style.display='none';$('save').textContent='この来店を記録する';$('cancelEdit').style.display='none';selectedRating=0;document.querySelectorAll('.rating').forEach(x=>x.classList.remove('selected'))}
 $('cancelEdit').addEventListener('click',clearForm);
 function cleanKey(s){return String(s||'').toLowerCase().replace(/[\s\u3000]+/g,'').trim()}
-function shopKey(pref,area,name){return [pref,area,cleanKey(name)].map(x=>String(x||'').toLowerCase()).join('|')}
-function refreshCandidateLists(){const pref=$('prefecture').value,area=$('area').value,typed=cleanKey($('shop').value);const candidates=shopMaster.filter(x=>x.prefecture===pref&&x.municipality===area&&(!typed||cleanKey(x.shop_name).includes(typed))).slice(0,80);$('shoplist').innerHTML=candidates.map(x=>`<option value="${esc(x.shop_name)}">`).join('');const key=shopKey(pref,area,$('shop').value);const shop=shopMaster.find(x=>x.name_key===key);const dishTyped=cleanKey($('dish').value);const dishes=shop?menuMaster.filter(x=>x.shop_id===shop.id&&(!dishTyped||cleanKey(x.dish_name).includes(dishTyped))).slice(0,80):[];$('dishlist').innerHTML=dishes.map(x=>`<option value="${esc(x.dish_name)}">`).join('')}
-$('shop').addEventListener('input',refreshCandidateLists);$('dish').addEventListener('input',refreshCandidateLists);$('prefecture').addEventListener('change',refreshCandidateLists);$('area').addEventListener('change',refreshCandidateLists);
+// SQL側のname_keyは都道府県・市区町村・店名すべての空白を除去しているため、JS側も同じ正規化に統一
+function shopKey(pref,area,name){return [pref,area,name].map(cleanKey).join('|')}
+let shopSuggestOpen=false,dishSuggestOpen=false;
+function paintSuggestions(id,items,emptyText,onChoose){const box=$(id);box.replaceChildren();if(!items.length){const empty=document.createElement('div');empty.className='suggestion-empty';empty.textContent=emptyText;box.appendChild(empty)}else{items.forEach(item=>{const b=document.createElement('button');b.type='button';b.className='suggestion-item';b.textContent=item.label;b.setAttribute('role','option');b.addEventListener('pointerdown',e=>{e.preventDefault();onChoose(item.value)});box.appendChild(b)})}box.hidden=false}
+function refreshCandidateLists(){
+ const pref=$('prefecture').value,area=$('area').value,typed=cleanKey($('shop').value);
+ const candidates=shopMaster.filter(x=>x.prefecture===pref&&x.municipality===area&&(!typed||cleanKey(x.shop_name).includes(typed))).slice(0,80);
+ if(shopSuggestOpen){paintSuggestions('shopSuggestions',candidates.map(x=>({label:x.shop_name,value:x.shop_name})),'この地域の登録済み店舗はありません。店名をそのまま入力できます。',value=>{$('shop').value=value;shopSuggestOpen=false;$('shopSuggestions').hidden=true;refreshCandidateLists()})}
+ const key=shopKey(pref,area,$('shop').value);
+ const shop=shopMaster.find(x=>x.name_key===key);
+ const dishTyped=cleanKey($('dish').value);
+ const dishes=shop?menuMaster.filter(x=>x.shop_id===shop.id&&(!dishTyped||cleanKey(x.dish_name).includes(dishTyped))).slice(0,80):[];
+ if(dishSuggestOpen){paintSuggestions('dishSuggestions',dishes.map(x=>({label:x.dish_name,value:x.dish_name})),shop?'この店舗の登録済みメニューはありません。新しい料理名を入力できます。':'先に登録済みの店名を入力するか、店舗候補から選択してください。',value=>{$('dish').value=value;dishSuggestOpen=false;$('dishSuggestions').hidden=true})}
+}
+$('shop').addEventListener('focus',()=>{shopSuggestOpen=true;refreshCandidateLists()});
+$('shop').addEventListener('input',()=>{shopSuggestOpen=true;refreshCandidateLists()});
+$('shop').addEventListener('blur',()=>{setTimeout(()=>{$('shopSuggestions').hidden=true;shopSuggestOpen=false},180)});
+$('dish').addEventListener('focus',()=>{dishSuggestOpen=true;refreshCandidateLists()});
+$('dish').addEventListener('input',()=>{dishSuggestOpen=true;refreshCandidateLists()});
+$('dish').addEventListener('blur',()=>{setTimeout(()=>{$('dishSuggestions').hidden=true;dishSuggestOpen=false},180)});
+$('prefecture').addEventListener('change',refreshCandidateLists);$('area').addEventListener('change',refreshCandidateLists);
 async function resolveShop(pref,area,name){const {data,error}=await sb.rpc('resolve_lunch_shop',{p_prefecture:pref,p_municipality:area,p_shop_name:name,p_name_key:shopKey(pref,area,name)});if(error)throw error;return data}
 async function resolveMenu(shopId,name){if(!name)return null;const {data,error}=await sb.rpc('resolve_lunch_menu',{p_shop_id:shopId,p_dish_name:name,p_name_key:cleanKey(name)});if(error)throw error;return data}
 $('save').addEventListener('click',async()=>{
