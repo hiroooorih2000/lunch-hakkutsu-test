@@ -44,15 +44,12 @@ details summary{font-weight:700;cursor:pointer;font-size:13px}footer{font-size:1
 <button class="primary" id="loginButton">ログイン</button>
 <p class="muted" id="authMessage" role="status"></p>
 </div></section>
-<div id="accountBar" style="display:none;max-width:760px;margin:10px auto;padding:0 14px;">
-<div class="card" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0;">
-<span class="muted" id="accountRole">招待メンバーとしてログイン中</span><div style="display:flex;gap:8px;align-items:center"><input id="newPassword" type="password" placeholder="初回・変更用パスワード" style="width:180px;padding:8px;font-size:14px"><button class="secondary" id="setPassword">設定</button><button class="secondary" id="logoutButton">ログアウト</button></div>
-</div></div>
 <main id="appMain" style="display:none">
 <div class="tabs">
 <button class="tab active" data-tab="record">来店を記録</button>
 <button class="tab" data-tab="ranking">ランキング</button>
 <button class="tab" data-tab="history">記録一覧</button>
+<button class="tab" data-tab="settings">設定</button>
 </div>
 
 <section id="record" class="panel active">
@@ -111,6 +108,23 @@ details summary{font-weight:700;cursor:pointer;font-size:13px}footer{font-size:1
 <div class="card"><h2>ランチアルバム</h2><p class="muted">記録した料理写真を月ごとに振り返れます。</p><div id="albumlist"></div></div>
 <div class="card"><h2>来店記録</h2><div id="historylist"></div></div>
 </section>
+
+<section id="settings" class="panel">
+<div class="card">
+<h2>アカウント設定</h2>
+<p class="muted" id="accountRole">招待メンバーとしてログイン中</p>
+<div class="divider" style="height:1px;background:var(--line);margin:16px 0"></div>
+<h3>パスワード変更</h3>
+<p class="muted">新しいパスワードを8文字以上で入力してください。変更操作をするときだけ入力欄を使用します。</p>
+<label for="newPassword">新しいパスワード</label>
+<input id="newPassword" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="新しいパスワード（8文字以上）">
+<button class="primary" id="setPassword">パスワードを変更する</button>
+<div class="divider" style="height:1px;background:var(--line);margin:20px 0"></div>
+<h3>ログアウト</h3>
+<p class="muted">この端末でのログイン状態を終了します。次回はメールアドレスとパスワードでログインしてください。</p>
+<button class="secondary" id="logoutButton">ログアウト</button>
+</div>
+</section>
 <footer>ランチ発掘ノート · 招待制・共有版（接続テスト版）</footer>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -126,11 +140,11 @@ const today=new Date(); $('date').value=localDate(today);
 function localDate(d){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${day}`}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function setAuthMessage(t){$('authMessage').textContent=t||''}
-function showApp(user){currentUser=user;$('authGate').style.display='none';$('accountBar').style.display='block';$('appMain').style.display='block';loadData()}
-function showLogin(){currentUser=null;isAdmin=false;myPostIds=new Set();$('authGate').style.display='block';$('accountBar').style.display='none';$('appMain').style.display='none'}
+function showApp(user){currentUser=user;$('authGate').style.display='none';$('appMain').style.display='block';loadData()}
+function showLogin(){currentUser=null;isAdmin=false;myPostIds=new Set();$('authGate').style.display='block';$('appMain').style.display='none'}
 $('loginButton').addEventListener('click',async()=>{const email=$('loginEmail').value.trim(),password=$('loginPassword').value;if(!email||!password){setAuthMessage('メールアドレスとパスワードを入力してください。');return}setAuthMessage('ログインしています…');const {error}=await sb.auth.signInWithPassword({email,password});if(error)setAuthMessage('ログインできませんでした。メールアドレスとパスワードを確認してください。')});
 $('logoutButton').addEventListener('click',async()=>{await sb.auth.signOut();showLogin()});
-$('setPassword').addEventListener('click',async()=>{const password=$('newPassword').value;if(password.length<8){alert('パスワードは8文字以上にしてください。');return}const {error}=await sb.auth.updateUser({password});if(error)alert('設定できませんでした：'+error.message);else{$('newPassword').value='';alert('パスワードを設定しました。')}});
+$('setPassword').addEventListener('click',async()=>{const password=$('newPassword').value;if(password.length<8){alert('パスワードは8文字以上にしてください。');return}const {error}=await sb.auth.updateUser({password});if(error)alert('変更できませんでした：'+error.message);else{$('newPassword').value='';alert('パスワードを変更しました。')}});
 sb.auth.onAuthStateChange((_event,session)=>{if(session?.user)showApp(session.user);else showLogin()});
 async function refreshMine(){const [mine,admin]=await Promise.all([sb.rpc('my_lunch_post_ids'),sb.rpc('is_app_admin')]);if(mine.error){console.error('自分の投稿ID取得:',mine.error);myPostIds=new Set()}else{myPostIds=new Set((mine.data||[]).map(String))}if(admin.error){console.error('管理者判定:',admin.error);isAdmin=false}else{isAdmin=admin.data===true}$('accountRole').textContent=isAdmin?'管理者としてログイン中':'招待メンバーとしてログイン中'}
 function fromDb(r){return {id:r.id,date:r.visited_on,prefecture:r.prefecture||'',area:r.municipality||'',genre:r.genre||'',shop:r.shop_name||'',dish:r.dish_name||'',price:r.price,rating:Number(r.rating||2),memo:r.memo||'',photoPath:r.photo_path||null}}
