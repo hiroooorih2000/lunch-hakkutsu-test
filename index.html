@@ -182,27 +182,54 @@ function imageToBlob(file){return new Promise((resolve,reject)=>{const reader=ne
 async function uploadPhoto(file){const blob=await imageToBlob(file);const path=`${currentUser.id}/${crypto.randomUUID()}.jpg`;const {error}=await sb.storage.from(BUCKET).upload(path,blob,{contentType:'image/jpeg',upsert:false});if(error)throw error;return path}
 function clearForm(){currentEditId=null;removeCurrentPhoto=false;selectedPhotoFile=null;$('date').value=localDate(new Date());$('prefecture').value='';$('area').innerHTML='<option value="">先に都道府県を選択</option>';$('area').disabled=true;$('areaStatus').textContent='都道府県を選択すると、市区町村の候補が表示されます。';$('genre').value='';$('shop').value='';$('dish').value='';refreshCandidateLists();$('price').value='';$('memo').value='';$('photoCamera').value='';$('photoLibrary').value='';$('photoPreview').src='';$('photoPreview').style.display='none';$('save').textContent='この来店を記録する';$('cancelEdit').style.display='none';selectedRating=0;document.querySelectorAll('.rating').forEach(x=>x.classList.remove('selected'))}
 $('cancelEdit').addEventListener('click',clearForm);
-function cleanKey(s){return String(s||'').toLowerCase().replace(/[\s\u3000]+/g,'').trim()}
-// SQL側のname_keyは都道府県・市区町村・店名すべての空白を除去しているため、JS側も同じ正規化に統一
+function cleanKey(s){
+ // 全角半角・空白・記号・大小文字を統一し、ひらがな／カタカナを同じ検索キーにする
+ return String(s||'').normalize('NFKC').toLowerCase().replace(/[\s\u3000・･ーｰ\-‐‑–—_＿.,，。]/g,'').replace(/[ァ-ヶ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0x60)).trim();
+}
 function shopKey(pref,area,name){return [pref,area,name].map(cleanKey).join('|')}
 let shopSuggestOpen=false,dishSuggestOpen=false;
-function paintSuggestions(id,items,emptyText,onChoose){const box=$(id);box.replaceChildren();if(!items.length){const empty=document.createElement('div');empty.className='suggestion-empty';empty.textContent=emptyText;box.appendChild(empty)}else{items.forEach(item=>{const b=document.createElement('button');b.type='button';b.className='suggestion-item';b.textContent=item.label;b.setAttribute('role','option');b.addEventListener('pointerdown',e=>{e.preventDefault();onChoose(item.value)});box.appendChild(b)})}box.hidden=false}
+function addUnique(items,value){const v=String(value||'').trim();if(v&&!items.some(x=>x.value===v))items.push({label:v,value:v})}
+function paintSuggestions(id,items,emptyText,onChoose){
+ const box=$(id);box.replaceChildren();
+ if(!items.length){const empty=document.createElement('div');empty.className='suggestion-empty';empty.textContent=emptyText;box.appendChild(empty)}
+ else{items.forEach(item=>{const b=document.createElement('button');b.type='button';b.className='suggestion-item';b.textContent=item.label;b.setAttribute('role','option');b.addEventListener('pointerdown',e=>{e.preventDefault();onChoose(item.value)});box.appendChild(b)})}
+ box.hidden=false;
+}
 function refreshCandidateLists(){
  const pref=$('prefecture').value,area=$('area').value,typed=cleanKey($('shop').value);
- const candidates=shopMaster.filter(x=>x.prefecture===pref&&x.municipality===area&&(!typed||cleanKey(x.shop_name).includes(typed))).slice(0,80);
- if(shopSuggestOpen){paintSuggestions('shopSuggestions',candidates.map(x=>({label:x.shop_name,value:x.shop_name})),'この地域の登録済み店舗はありません。店名をそのまま入力できます。',value=>{$('shop').value=value;shopSuggestOpen=false;$('shopSuggestions').hidden=true;refreshCandidateLists()})}
- const key=shopKey(pref,area,$('shop').value);
- const shop=shopMaster.find(x=>x.name_key===key);
- const dishTyped=cleanKey($('dish').value);
- const dishes=shop?menuMaster.filter(x=>x.shop_id===shop.id&&(!dishTyped||cleanKey(x.dish_name).includes(dishTyped))).slice(0,80):[];
- if(dishSuggestOpen){paintSuggestions('dishSuggestions',dishes.map(x=>({label:x.dish_name,value:x.dish_name})),shop?'この店舗の登録済みメニューはありません。新しい料理名を入力できます。':'先に登録済みの店名を入力するか、店舗候補から選択してください。',value=>{$('dish').value=value;dishSuggestOpen=false;$('dishSuggestions').hidden=true})}
+ // マスタに加え、過去の投稿からも候補を作る。既存記録が候補から漏れない。
+ const shopItems=[];
+ const shopRows=[...shopMaster.map(x=>({prefecture:x.prefecture,municipality:x.municipality,shop_name:x.shop_name})),...visits.map(x=>({prefecture:x.prefecture,municipality:x.area,shop_name:x.shop}))];
+ shopRows.forEach(x=>{if((!pref||cleanKey(x.prefecture)===cleanKey(pref))&&(!area||cleanKey(x.municipality)===cleanKey(area))&&(!typed||cleanKey(x.shop_name).includes(typed)))addUnique(shopItems,x.shop_name)});
+ if(shopSuggestOpen){
+  shopItems.sort((a,b)=>a.label.localeCompare(b.label,'ja'));
+  paintSuggestions('shopSuggestions',shopItems.slice(0,80),'この地域の登録済み店舗はありません。店名をそのまま入力できます。',value=>{$('shop').value=value;shopSuggestOpen=false;$('shopSuggestions').hidden=true;refreshCandidateLists()});
+ }
+ const currentShop=cleanKey($('shop').value),dishTyped=cleanKey($('dish').value);
+ const shopRow=shopMaster.find(x=>cleanKey(x.prefecture)===cleanKey(pref)&&cleanKey(x.municipality)===cleanKey(area)&&cleanKey(x.shop_name)===currentShop);
+ const dishItems=[];
+ // 投稿履歴から料理候補を作成。shop_idのない過去記録も地域・店名で照合する。
+ visits.forEach(x=>{
+  const sameShop=cleanKey(x.prefecture)===cleanKey(pref)&&cleanKey(x.area)===cleanKey(area)&&cleanKey(x.shop)===currentShop;
+  if(sameShop&&(!dishTyped||cleanKey(x.dish).includes(dishTyped)))addUnique(dishItems,x.dish);
+ });
+ if(shopRow){menuMaster.filter(x=>x.shop_id===shopRow.id&&(!dishTyped||cleanKey(x.dish_name).includes(dishTyped))).forEach(x=>addUnique(dishItems,x.dish_name))}
+ if(dishSuggestOpen){
+  dishItems.sort((a,b)=>a.label.localeCompare(b.label,'ja'));
+  paintSuggestions('dishSuggestions',dishItems.slice(0,80),currentShop?'この店舗の登録済みメニューはありません。新しい料理名を入力できます。':'先に都道府県・市区町村と店名を入力してください。',value=>{$('dish').value=value;dishSuggestOpen=false;$('dishSuggestions').hidden=true});
+ }
 }
+// iPhoneではタップ開始時にも候補を開き、入力のたびに絞り込む。
+$('shop').addEventListener('pointerdown',()=>{shopSuggestOpen=true;refreshCandidateLists()});
 $('shop').addEventListener('focus',()=>{shopSuggestOpen=true;refreshCandidateLists()});
+$('shop').addEventListener('click',()=>{shopSuggestOpen=true;refreshCandidateLists()});
 $('shop').addEventListener('input',()=>{shopSuggestOpen=true;refreshCandidateLists()});
-$('shop').addEventListener('blur',()=>{setTimeout(()=>{$('shopSuggestions').hidden=true;shopSuggestOpen=false},180)});
+$('shop').addEventListener('blur',()=>{setTimeout(()=>{$('shopSuggestions').hidden=true;shopSuggestOpen=false},220)});
+$('dish').addEventListener('pointerdown',()=>{dishSuggestOpen=true;refreshCandidateLists()});
 $('dish').addEventListener('focus',()=>{dishSuggestOpen=true;refreshCandidateLists()});
+$('dish').addEventListener('click',()=>{dishSuggestOpen=true;refreshCandidateLists()});
 $('dish').addEventListener('input',()=>{dishSuggestOpen=true;refreshCandidateLists()});
-$('dish').addEventListener('blur',()=>{setTimeout(()=>{$('dishSuggestions').hidden=true;dishSuggestOpen=false},180)});
+$('dish').addEventListener('blur',()=>{setTimeout(()=>{$('dishSuggestions').hidden=true;dishSuggestOpen=false},220)});
 $('prefecture').addEventListener('change',refreshCandidateLists);$('area').addEventListener('change',refreshCandidateLists);
 async function resolveShop(pref,area,name){const {data,error}=await sb.rpc('resolve_lunch_shop',{p_prefecture:pref,p_municipality:area,p_shop_name:name,p_name_key:shopKey(pref,area,name)});if(error)throw error;return data}
 async function resolveMenu(shopId,name){if(!name)return null;const {data,error}=await sb.rpc('resolve_lunch_menu',{p_shop_id:shopId,p_dish_name:name,p_name_key:cleanKey(name)});if(error)throw error;return data}
