@@ -115,10 +115,24 @@ details summary{font-weight:700;cursor:pointer;font-size:13px}footer{font-size:1
 <p class="muted" id="accountRole">招待メンバーとしてログイン中</p>
 <div class="divider" style="height:1px;background:var(--line);margin:16px 0"></div>
 <h3>パスワード変更</h3>
-<p class="muted">新しいパスワードを8文字以上で入力してください。変更操作をするときだけ入力欄を使用します。</p>
+<p class="muted">本人確認のため現在のパスワードを入力し、新しいパスワードを2回入力してください（8文字以上）。各入力欄の目のマークで入力内容を確認できます。</p>
+<label for="currentPassword">現在のパスワード</label>
+<div style="display:flex;gap:6px;align-items:center;margin-bottom:12px">
+<input id="currentPassword" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="現在のパスワード" style="flex:1;min-width:0">
+<button type="button" class="secondary password-toggle" data-target="currentPassword" aria-label="現在のパスワードを表示" title="表示／非表示" style="width:48px;padding:10px">👁</button>
+</div>
 <label for="newPassword">新しいパスワード</label>
-<input id="newPassword" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="新しいパスワード（8文字以上）">
+<div style="display:flex;gap:6px;align-items:center;margin-bottom:12px">
+<input id="newPassword" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="新しいパスワード（8文字以上）" style="flex:1;min-width:0">
+<button type="button" class="secondary password-toggle" data-target="newPassword" aria-label="新しいパスワードを表示" title="表示／非表示" style="width:48px;padding:10px">👁</button>
+</div>
+<label for="confirmPassword">新しいパスワード（確認用）</label>
+<div style="display:flex;gap:6px;align-items:center;margin-bottom:14px">
+<input id="confirmPassword" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="もう一度入力" style="flex:1;min-width:0">
+<button type="button" class="secondary password-toggle" data-target="confirmPassword" aria-label="確認用パスワードを表示" title="表示／非表示" style="width:48px;padding:10px">👁</button>
+</div>
 <button class="primary" id="setPassword">パスワードを変更する</button>
+<p class="muted" id="passwordMessage" aria-live="polite"></p>
 <div class="divider" style="height:1px;background:var(--line);margin:20px 0"></div>
 <h3>ログアウト</h3>
 <p class="muted">この端末でのログイン状態を終了します。次回はメールアドレスとパスワードでログインしてください。</p>
@@ -144,7 +158,8 @@ function showApp(user){currentUser=user;$('authGate').style.display='none';$('ap
 function showLogin(){currentUser=null;isAdmin=false;myPostIds=new Set();$('authGate').style.display='block';$('appMain').style.display='none'}
 $('loginButton').addEventListener('click',async()=>{const email=$('loginEmail').value.trim(),password=$('loginPassword').value;if(!email||!password){setAuthMessage('メールアドレスとパスワードを入力してください。');return}setAuthMessage('ログインしています…');const {error}=await sb.auth.signInWithPassword({email,password});if(error)setAuthMessage('ログインできませんでした。メールアドレスとパスワードを確認してください。')});
 $('logoutButton').addEventListener('click',async()=>{await sb.auth.signOut();showLogin()});
-$('setPassword').addEventListener('click',async()=>{const password=$('newPassword').value;if(password.length<8){alert('パスワードは8文字以上にしてください。');return}const {error}=await sb.auth.updateUser({password});if(error)alert('変更できませんでした：'+error.message);else{$('newPassword').value='';alert('パスワードを変更しました。')}});
+document.querySelectorAll('.password-toggle').forEach(button=>{button.addEventListener('click',()=>{const input=$(button.dataset.target);const showing=input.type==='password';input.type=showing?'text':'password';button.textContent=showing?'🙈':'👁';button.setAttribute('aria-label',(input.labels?.[0]?.textContent||'パスワード')+(showing?'を隠す':'を表示'));});});
+$('setPassword').addEventListener('click',async()=>{const current=$('currentPassword').value,newPassword=$('newPassword').value,confirm=$('confirmPassword').value;const message=$('passwordMessage');message.textContent='';if(!current){message.textContent='現在のパスワードを入力してください。';return}if(newPassword.length<8){message.textContent='新しいパスワードは8文字以上にしてください。';return}if(newPassword!==confirm){message.textContent='新しいパスワードが2つ一致しません。';return}if(newPassword===current){message.textContent='現在とは異なるパスワードを設定してください。';return}if(!currentUser?.email){message.textContent='ログイン情報を確認できません。いったんログインし直してください。';return}const button=$('setPassword');button.disabled=true;button.textContent='確認しています…';try{const {error:verifyError}=await sb.auth.signInWithPassword({email:currentUser.email,password:current});if(verifyError){message.textContent='現在のパスワードが正しくありません。';return}button.textContent='変更しています…';const {error}=await sb.auth.updateUser({password:newPassword});if(error){message.textContent='変更できませんでした：'+error.message;return}$('currentPassword').value='';$('newPassword').value='';$('confirmPassword').value='';document.querySelectorAll('.password-toggle').forEach(b=>{b.textContent='👁';const input=$(b.dataset.target);if(input)input.type='password'});message.textContent='パスワードを変更しました。次回ログイン時から新しいパスワードを使ってください。';}catch(e){console.error(e);message.textContent='処理中にエラーが発生しました。通信状態を確認して再度お試しください。'}finally{button.disabled=false;button.textContent='パスワードを変更する';}});
 sb.auth.onAuthStateChange((_event,session)=>{if(session?.user)showApp(session.user);else showLogin()});
 async function refreshMine(){const [mine,admin]=await Promise.all([sb.rpc('my_lunch_post_ids'),sb.rpc('is_app_admin')]);if(mine.error){console.error('自分の投稿ID取得:',mine.error);myPostIds=new Set()}else{myPostIds=new Set((mine.data||[]).map(String))}if(admin.error){console.error('管理者判定:',admin.error);isAdmin=false}else{isAdmin=admin.data===true}$('accountRole').textContent=isAdmin?'管理者としてログイン中':'招待メンバーとしてログイン中'}
 function fromDb(r){return {id:r.id,date:r.visited_on,prefecture:r.prefecture||'',area:r.municipality||'',genre:r.genre||'',shop:r.shop_name||'',dish:r.dish_name||'',price:r.price,rating:Number(r.rating||2),memo:r.memo||'',photoPath:r.photo_path||null}}
