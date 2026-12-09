@@ -186,6 +186,48 @@ function cleanKey(s){
  // 全角半角・空白・記号・大小文字を統一し、ひらがな／カタカナを同じ検索キーにする
  return String(s||'').normalize('NFKC').toLowerCase().replace(/[\s\u3000・･ーｰ\-‐‑–—_＿.,，。]/g,'').replace(/[ァ-ヶ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0x60)).trim();
 }
+// 漢字の読みは機械的に完全判定できないため、よく使う表記と読みを検索用の別名として保持する。
+// 同じ読みが複数ある場合も、候補から落とさないよう複数の読みを登録できる。
+const SEARCH_READING_ALIASES={
+ '千極煮干':['せんごくにぼし','ちごくにぼし'],
+ '醤油':['しょうゆ'], 'しょうゆ':['醤油'],
+ '味噌':['みそ'], 'みそ':['味噌'],
+ '塩':['しお'], 'しお':['塩'],
+ '煮干':['にぼし'], 'にぼし':['煮干'],
+ '豚骨':['とんこつ'], 'とんこつ':['豚骨'],
+ '鶏白湯':['とりぱいたん','とりはくたん'],
+ '担々麺':['たんたんめん'], '坦々麺':['たんたんめん'],
+ '唐揚げ':['からあげ'], 'からあげ':['唐揚げ'],
+ '焼鳥':['やきとり'], '焼き鳥':['やきとり'],
+ '炒飯':['ちゃーはん'], 'チャーハン':['炒飯'],
+ '餃子':['ぎょうざ'], 'ぎょうざ':['餃子'],
+ '天ぷら':['てんぷら'], '天麩羅':['てんぷら'],
+ '海鮮':['かいせん'], '刺身':['さしみ'],
+ '牛タン':['ぎゅうたん'], '牛たん':['ぎゅうたん'],
+ '生姜':['しょうが'], '大蒜':['にんにく'], '葱':['ねぎ'],
+ '煮込み':['にこみ'], '定食':['ていしょく'],
+ '拉麺':['らーめん'], '拉麵':['らーめん']
+};
+function searchForms(value){
+ const base=cleanKey(value); if(!base)return [];
+ const forms=new Set([base]);
+ // 辞書語が候補文字列に含まれる場合、読みへ置換した検索形も作る。
+ // 逆方向（読みから漢字）も行い、「しょうゆ」→「醤油」を拾う。
+ for(const [written,readings] of Object.entries(SEARCH_READING_ALIASES)){
+  const w=cleanKey(written);
+  if(!w)continue;
+  for(const form of [...forms]){
+   if(form.includes(w)) for(const reading of readings) forms.add(form.replaceAll(w,cleanKey(reading)));
+   for(const reading of readings){const r=cleanKey(reading);if(r&&form.includes(r))forms.add(form.replaceAll(r,w));}
+  }
+ }
+ return [...forms];
+}
+function candidateMatches(candidate,typed){
+ const q=cleanKey(typed); if(!q)return true;
+ const qs=searchForms(typed), cs=searchForms(candidate);
+ return cs.some(c=>qs.some(k=>c.includes(k)||k.includes(c)));
+}
 function shopKey(pref,area,name){return [pref,area,name].map(cleanKey).join('|')}
 let shopSuggestOpen=false,dishSuggestOpen=false;
 function addUnique(items,value){const v=String(value||'').trim();if(v&&!items.some(x=>x.value===v))items.push({label:v,value:v})}
@@ -200,7 +242,7 @@ function refreshCandidateLists(){
  // マスタに加え、過去の投稿からも候補を作る。既存記録が候補から漏れない。
  const shopItems=[];
  const shopRows=[...shopMaster.map(x=>({prefecture:x.prefecture,municipality:x.municipality,shop_name:x.shop_name})),...visits.map(x=>({prefecture:x.prefecture,municipality:x.area,shop_name:x.shop}))];
- shopRows.forEach(x=>{if((!pref||cleanKey(x.prefecture)===cleanKey(pref))&&(!area||cleanKey(x.municipality)===cleanKey(area))&&(!typed||cleanKey(x.shop_name).includes(typed)))addUnique(shopItems,x.shop_name)});
+ shopRows.forEach(x=>{if((!pref||cleanKey(x.prefecture)===cleanKey(pref))&&(!area||cleanKey(x.municipality)===cleanKey(area))&&(!typed||candidateMatches(x.shop_name,$('shop').value)))addUnique(shopItems,x.shop_name)});
  if(shopSuggestOpen){
   shopItems.sort((a,b)=>a.label.localeCompare(b.label,'ja'));
   paintSuggestions('shopSuggestions',shopItems.slice(0,80),'この地域の登録済み店舗はありません。店名をそのまま入力できます。',value=>{$('shop').value=value;shopSuggestOpen=false;$('shopSuggestions').hidden=true;refreshCandidateLists()});
@@ -211,9 +253,9 @@ function refreshCandidateLists(){
  // 投稿履歴から料理候補を作成。shop_idのない過去記録も地域・店名で照合する。
  visits.forEach(x=>{
   const sameShop=cleanKey(x.prefecture)===cleanKey(pref)&&cleanKey(x.area)===cleanKey(area)&&cleanKey(x.shop)===currentShop;
-  if(sameShop&&(!dishTyped||cleanKey(x.dish).includes(dishTyped)))addUnique(dishItems,x.dish);
+  if(sameShop&&(!dishTyped||candidateMatches(x.dish,$('dish').value)))addUnique(dishItems,x.dish);
  });
- if(shopRow){menuMaster.filter(x=>x.shop_id===shopRow.id&&(!dishTyped||cleanKey(x.dish_name).includes(dishTyped))).forEach(x=>addUnique(dishItems,x.dish_name))}
+ if(shopRow){menuMaster.filter(x=>x.shop_id===shopRow.id&&(!dishTyped||candidateMatches(x.dish_name,$('dish').value))).forEach(x=>addUnique(dishItems,x.dish_name))}
  if(dishSuggestOpen){
   dishItems.sort((a,b)=>a.label.localeCompare(b.label,'ja'));
   paintSuggestions('dishSuggestions',dishItems.slice(0,80),currentShop?'この店舗の登録済みメニューはありません。新しい料理名を入力できます。':'先に都道府県・市区町村と店名を入力してください。',value=>{$('dish').value=value;dishSuggestOpen=false;$('dishSuggestions').hidden=true});
