@@ -262,13 +262,14 @@ function refreshCandidateLists(){
  }
 }
 // iPhoneではタップ開始時にも候補を開き、入力のたびに絞り込む。
-$('shop').addEventListener('pointerdown',()=>{shopSuggestOpen=true;refreshCandidateLists()});
-$('shop').addEventListener('focus',()=>{shopSuggestOpen=true;refreshCandidateLists()});
+// iOS Safari: pointerdown時に候補DOMを書き換えると、入力欄へのフォーカスとキーボード表示がキャンセルされることがある。
+// 先に入力欄へフォーカスさせ、focus後に候補を表示する。
+$('shop').addEventListener('focus',()=>{setTimeout(()=>{shopSuggestOpen=true;refreshCandidateLists()},0)});
 $('shop').addEventListener('click',()=>{shopSuggestOpen=true;refreshCandidateLists()});
 $('shop').addEventListener('input',()=>{shopSuggestOpen=true;refreshCandidateLists()});
 $('shop').addEventListener('blur',()=>{setTimeout(()=>{$('shopSuggestions').hidden=true;shopSuggestOpen=false},220)});
-$('dish').addEventListener('pointerdown',()=>{dishSuggestOpen=true;refreshCandidateLists()});
-$('dish').addEventListener('focus',()=>{dishSuggestOpen=true;refreshCandidateLists()});
+// 料理名欄も同様に、フォーカス後に候補を表示してキーボードを妨げない。
+$('dish').addEventListener('focus',()=>{setTimeout(()=>{dishSuggestOpen=true;refreshCandidateLists()},0)});
 $('dish').addEventListener('click',()=>{dishSuggestOpen=true;refreshCandidateLists()});
 $('dish').addEventListener('input',()=>{dishSuggestOpen=true;refreshCandidateLists()});
 $('dish').addEventListener('blur',()=>{setTimeout(()=>{$('dishSuggestions').hidden=true;dishSuggestOpen=false},220)});
